@@ -1,97 +1,66 @@
-# luguw
+# hicih
 
-luguw validates XML documents for c14n map and reports problems in a stable, sortable format.
+hicih is a streaming filter for NDJSON, letting you select, count and group records in huge logs using constant memory.
 
-C14n map checks for XML documents (typescript, single file, no dependencies)
+## Niche
 
+Full query languages can do anything, at the price of a manual you must reread. Day to day you merely want failing requests, a tally by endpoint or the worst latency. Plain options handle exactly that handful of needs.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about c14n map
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/luguw/releases) and [wiki](https://github.com/tahuq/luguw/wiki)
-
-## Setup
+## Examples
 
 ```sh
-npm install github:tahuq/luguw
+hicih server.ndjson --pick time,route --where code=502
+hicih server.ndjson --count --group route
+hicih server.ndjson --top 3 latency --where 'latency>1200'
 ```
 
-Zero dependencies; requires Node 20 or newer.
+Dotted paths reach into objects (`user.address.city`), and numeric segments index lists, e.g. `items.2`.
 
-## Quick start
+## Flags
 
-```sh
-npx luguw sample.xml
-```
-
-From code:
-
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--apply", "sample.xml"]);
-```
-
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
-
-## Command-line options
-
-| Option | Effect |
+| Switch | What it does |
 |---|---|
-| `--apply` | write fixes to a new file |
-| `--from-stdin` | take input on standard input |
-| `--first N` | check only the first N elements |
+| `--where` | retain only rows passing a test; may be given several times |
+| `--pick` | project chosen keys |
+| `--group` | aggregate on one key |
+| `--count` | tally bucket sizes |
+| `--top` | highest N values |
+| `--tsv` | emit columns instead of JSON |
 
-## The problem
+Multiple conditions must all hold. Alternatives are written with `in` (`code in 429,503`) or handled by two invocations.
 
-What goes wrong in practice: an XML declaration's encoding must match the actual bytes; and separately, external entities can read local files if the parser resolves them (XXE).
+## Malformed lines
 
-## Checks
+Production output is messy: tracebacks, truncated writes, ASCII art at boot. Unparseable rows get skipped and summed up on stderr when processing finishes. If you would rather abort immediately, `--strict` does so and tells you where.
 
-- CDATA sections and escaped text are equivalent after parsing.
-- Attribute order is not significant, so canonical form needs sorting.
-- Whitespace between elements may or may not be significant.
-- Namespace prefixes are arbitrary; only the URI identifies the namespace.
+## Resource use
 
-## Common questions
+Processing is strictly sequential, record by record. Grouping stores a tally per unique key and ranking keeps only N candidates, so consumption follows cardinality rather than input length. Gzip and zstd files are decompressed on the fly based on their magic bytes.
 
-**Same input, same output?**
-Yes, byte for byte.
+## Following a live file
 
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
+`--follow` keeps reading as the file grows and reopens it after rotation by watching the inode. Group counts are then redrawn every two seconds, which is enough to watch a deploy settle.
 
+## Exit status
 
-## Reporting issues
+The result is 0 if any record matched, 1 if none did and 2 on a usage error, following the grep convention so it slots into shell conditionals.
 
-Pull requests should add a test that fails before the fix.
+## Comparisons
 
-## Reference
+The operators are `=`, `!=`, `<`, `>`, `~` for a regular expression and `in` for a list. Values are compared as numbers when both sides parse as numbers and as text otherwise. A missing field never matches, not even `!=`, so records without a status are not mistaken for successful ones; use `--missing status` to find them.
 
-An XML declaration's encoding must match the actual bytes. External entities can read local files if the parser resolves them (XXE). CDATA sections and escaped text are equivalent after parsing. Attribute order is not significant, so canonical form needs sorting. Whitespace between elements may or may not be significant. Namespace prefixes are arbitrary; only the URI identifies the namespace.
+## Timestamps
 
-## Example run
+Time filters accept `--since 15m` or an absolute RFC 3339 instant and apply to the field named by `--time-field`, which defaults to `ts`. Records with an unreadable time are counted alongside the parse failures.
 
-```
-[FIXABLE] luguw element=1 an XML declaration's encoding must match the actual bytes
-[WARN] luguw element=2 external entities can read local files if the parser resolve
-[WARN] luguw element=3 CDATA sections and escaped text are equivalent after parsing
-[WARN] luguw element=4 attribute order is not significant, so canonical form needs 
-[OK] luguw element=5 whitespace between elements may or may not be significant
-```
+## Composing
 
-## How it is tested
+Output is JSON lines again unless you ask for a table, so one invocation can feed the next or be piped into any other tool.
 
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
+## Installation
 
-## Principles
+The program is one static binary with no runtime to install, so it can be copied onto a production host during an incident and deleted afterwards. It reads files and standard input and writes nothing except its results.
 
-Results on stdout, errors on stderr. Stable ordering of results. Fails closed; options open it up.
+## When another tool fits better
 
-## Releases
-
-- 0.1.0 published as a GitHub release.
+Reshaping documents, joining two logs or computing percentiles over hours of data are better done with a real query engine. hicih is for the first five minutes of looking. The binary is under five megabytes, small enough to copy over a slow shell session.
